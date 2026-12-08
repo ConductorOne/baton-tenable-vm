@@ -71,7 +71,9 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
   role, Tenable's user list returns only the `uuid`, `id`, `username` and
   `email` of each user. With such a key the connector writes a warning to the
   log, syncs the permission without its AllAdmins grants, and continues. Give
-  the key the Administrator [64] role and sync again to get those grants.
+  the key the Administrator [64] role and sync again to get those grants. If a
+  key loses that role after a sync that included AllAdmins grants, the next
+  sync does not include them, and ConductorOne removes them.
 </Warning>
 
 **That's it!** Next, move on to the connector configuration instructions.
