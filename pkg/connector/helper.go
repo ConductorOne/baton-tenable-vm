@@ -17,14 +17,15 @@ const symbols = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 // Field keys shared across resource profiles, action schemas, and log fields.
 const (
-	fieldName            = "name"
-	fieldUUID            = "uuid"
-	fieldUserID          = "user_id"
-	fieldSuccess         = "success"
-	fieldRoleUUIDs       = "role_uuids"
-	fieldUserSubjectIDs  = "user_subject_ids"
-	fieldGroupSubjectIDs = "group_subject_ids"
-	profileListSeparator = ","
+	fieldName                 = "name"
+	fieldUUID                 = "uuid"
+	fieldUserID               = "user_id"
+	fieldSuccess              = "success"
+	fieldRoleUUIDs            = "role_uuids"
+	fieldUserSubjectIDs       = "user_subject_ids"
+	fieldGroupSubjectIDs      = "group_subject_ids"
+	fieldSystemUserSubjectIDs = "system_user_subject_ids"
+	profileListSeparator      = ","
 )
 
 func isPasswordValid(password string) bool {

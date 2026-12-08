@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -10,6 +11,10 @@ import (
 const (
 	testAccessKey = "test-access-key"
 	testSecretKey = "test-secret-key"
+	// A key whose owner lacks the Administrator [64] role but holds the
+	// access-control read privilege, which is enough to list permissions.
+	limitedAccessKey = "limited-access-key"
+	limitedSecretKey = "limited-secret-key"
 )
 
 type handlers struct {
@@ -27,11 +32,14 @@ func requireAPIKeys(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		accessKey, secretKey, ok := parseAPIKeys(raw)
-		if !ok || accessKey != testAccessKey || secretKey != testSecretKey {
+		switch {
+		case ok && accessKey == testAccessKey && secretKey == testSecretKey:
+			next(w, r)
+		case ok && accessKey == limitedAccessKey && secretKey == limitedSecretKey:
+			next(w, r.WithContext(context.WithValue(r.Context(), limitedKey{}, true)))
+		default:
 			writeError(w, http.StatusUnauthorized, "Unauthorized", "Invalid credentials.")
-			return
 		}
-		next(w, r)
 	}
 }
 
@@ -59,10 +67,22 @@ func parseAPIKeys(raw string) (string, string, bool) {
 	return accessKey, secretKey, true
 }
 
+type limitedKey struct{}
+
 // Doc URL: https://developer.tenable.com/reference/users-list
+// A caller without the Administrator [64] role gets "only the uuid, id,
+// username, and email attributes" of each user.
 func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 	withRoles := r.URL.Query().Get("withRoles") == "true"
 	users := h.state.ListUsers()
+	if limited, _ := r.Context().Value(limitedKey{}).(bool); limited {
+		reduced := make([]map[string]any, 0, len(users))
+		for _, u := range users {
+			reduced = append(reduced, map[string]any{"uuid": u.UUID, "id": u.ID, "username": u.Username, "email": u.Email})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": reduced})
+		return
+	}
 	if !withRoles {
 		for i := range users {
 			users[i].RbacRoles = nil

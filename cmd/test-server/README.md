@@ -12,6 +12,7 @@ developer docs.
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `X-ApiKeys: accessKey=…; secretKey=…` on every request ([docs](https://developer.tenable.com/docs/authorization)) | Same header                                               |
 | Per-user keys generated in the commercial or FedRAMP tenant                                                       | Hardcoded: `test-access-key` / `test-secret-key`          |
+| A key whose owner lacks Administrator [64] gets "only the uuid, id, username, and email" from [users-list](https://developer.tenable.com/reference/users-list) | `limited-access-key` / `limited-secret-key`: same data, reduced `GET /users` |
 | Keys are environment-specific (commercial ≠ FedRAMP)                                                              | Single mock — point the connector at it with `--base-url` |
 
 ## Endpoints
@@ -44,10 +45,12 @@ membership; and one deliberately **empty**.
 
 **4 roles** — 3 `STANDARD` + 1 `CUSTOM`, with overlapping assignments.
 
-**4 permissions**, covering all four documented `PermissionSubject.type`
+**5 permissions**, covering all four documented `PermissionSubject.type`
 values: one with `User` + `UserGroup`, one with `User`, one with **`AllUsers`**,
-and one combining **`AllAdmins`** with a `User`. The last two exist so the
-container-wide subject types are reachable — see the drift note below.
+one combining **`AllAdmins`** with a `User`, and the system-generated
+**Administrators** permission exactly as the
+[list-permissions](https://developer.tenable.com/reference/io-v3-access-control-permissions-list)
+example shows it (all-zero UUID, `AllAdmins` on `AllObjects`, no `created_at`).
 
 ## Running locally
 
@@ -95,14 +98,14 @@ These are intentional: the mock follows the **docs**, not the connector
    docs-faithful response. Track as a follow-up — do not "fix" the mock
    to match the connector.
 
-2. **Permission subjects `AllUsers` and `AllAdmins` are dropped.** The
+2. **Permission subjects `AllUsers` and `AllAdmins` carry no `uuid`.** The
    `PermissionSubject.type` enum
    ([permission-create](https://developer.tenable.com/reference/io-v3-access-control-permission-create))
-   declares four values: `User`, `UserGroup`, `AllUsers`, `AllAdmins`. The
-   connector's subject switch handles only the first two and has no
-   `default`, so a permission scoped to every user in the container syncs
-   with an entitlement and zero grants, silently. Seeded here deliberately;
-   pinned by `TestParseIntoPermissionResource_DropsContainerWideSubjects`.
+   declares four values: `User`, `UserGroup`, `AllUsers`, `AllAdmins`, and
+   the last two are documented as ignoring `uuid` and `name`. The connector
+   expands them against the user list it already fetches, so these two seeds
+   are what give the expansion and its dedup anything to work on. Alice is
+   the only seeded administrator, so `AllAdmins` must resolve to exactly her.
    Do not remove these seeds to make the suite quieter.
 
 3. **`All Users` membership changes are refused.** `membership_fixed` is

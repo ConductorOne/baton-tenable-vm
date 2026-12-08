@@ -33,6 +33,8 @@ const (
 	permTagUUID       = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	permAllUsersUUID  = "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a0"
 	permAllAdminsUUID = "b0b0b0b0-b0b0-4b0b-8b0b-b0b0b0b0b0b0"
+	// The system-generated permission from the list-permissions example.
+	permAdministratorsUUID = "00000000-0000-0000-0000-000000000000"
 
 	// Subject types documented in the PermissionSubject enum. AllUsers and
 	// AllAdmins carry no uuid/name — they are container-wide.
@@ -43,10 +45,11 @@ const (
 
 	// Permission action and object-type values, from the permission-create
 	// schema: https://developer.tenable.com/reference/io-v3-access-control-permission-create
-	actionCanView       = "CanView"
-	actionCanScan       = "CanScan"
-	actionCanEdit       = "CanEdit"
-	objectTypeAllAssets = "AllAssets"
+	actionCanView        = "CanView"
+	actionCanScan        = "CanScan"
+	actionCanEdit        = "CanEdit"
+	objectTypeAllAssets  = "AllAssets"
+	objectTypeAllObjects = "AllObjects"
 
 	// createdBySystem is the value Tenable reports for system-generated objects.
 	createdBySystem = "System"
@@ -223,11 +226,8 @@ func seed(s *State) {
 			CreatedBy: emailEve,
 		},
 		{
-			// Container-wide subject. AllUsers is a documented PermissionSubject
-			// enum value carrying no uuid/name. The connector's subject switch
-			// handles only User and UserGroup with no default, so this permission
-			// is expected to sync with an entitlement and ZERO grants — C1 then
-			// reports nobody holding a permission that everybody holds.
+			// AllUsers carries no uuid or name: the connector expands it to
+			// every user, so this permission yields one grant per user.
 			UUID: permAllUsersUUID, Name: "All Assets [CanView] for everyone",
 			Actions: []string{actionCanView},
 			Objects: []PermissionObject{{Type: objectTypeAllAssets}},
@@ -238,10 +238,8 @@ func seed(s *State) {
 			CreatedBy: createdBySystem,
 		},
 		{
-			// AllAdmins is system-generated only, and is the second unhandled
-			// subject type. Mixed with a real User subject so the case also shows
-			// whether the handled subject still produces its grant alongside the
-			// dropped one.
+			// AllAdmins next to an explicit User: Alice comes from the expansion,
+			// Bob from his own subject, and neither may appear twice.
 			UUID: permAllAdminsUUID, Name: "Administrative baseline",
 			Actions: []string{actionCanView, actionCanEdit},
 			Objects: []PermissionObject{{Type: objectTypeAllAssets}},
@@ -253,6 +251,14 @@ func seed(s *State) {
 			CreatedBy: createdBySystem,
 		},
 	}
+	perms = append(perms, &Permission{
+		// No created_at: the docs omit it on system-generated permissions.
+		UUID: permAdministratorsUUID, Name: "Administrators",
+		Actions:   []string{actionCanScan, actionCanView, actionCanEdit},
+		Objects:   []PermissionObject{{Type: objectTypeAllObjects}},
+		Subjects:  []PermissionSubject{{Type: subjectTypeAllAdmins}},
+		CreatedBy: createdBySystem,
+	})
 	for _, p := range perms {
 		cp := *p
 		s.permissions[p.UUID] = &cp
