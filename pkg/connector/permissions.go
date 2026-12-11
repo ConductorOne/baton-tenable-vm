@@ -14,12 +14,21 @@ import (
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/conductorone/baton-tenable-vm/pkg/client"
 	"github.com/google/uuid"
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
-	assignedEntitlement = "assigned"
-	subjectTypeUser     = "User"
-	subjectTypeGroup    = "UserGroup"
+	assignedEntitlement  = "assigned"
+	subjectTypeUser      = "User"
+	subjectTypeGroup     = "UserGroup"
+	subjectTypeAllUsers  = "AllUsers"
+	subjectTypeAllAdmins = "AllAdmins"
+
+	adminUserPermissionLevel = 64
+	adminRoleName            = "Administrator"
 )
 
 type permissionBuilder struct {
@@ -66,8 +75,9 @@ func (o *permissionBuilder) List(ctx context.Context, parentResourceID *v2.Resou
 	}
 
 	var resources []*v2.Resource
+	loggedSubjectTypes := map[string]struct{}{}
 	for _, permission := range permissions {
-		permissionResource, err := parseIntoPermissionResource(&permission, parentResourceID, usersByUUID, groupsByUUID)
+		permissionResource, err := parseIntoPermissionResource(ctx, &permission, parentResourceID, usersByUUID, groupsByUUID, loggedSubjectTypes)
 		if err != nil {
 			return nil, &rs.SyncOpResults{Annotations: outputAnnos}, fmt.Errorf("baton-tenable-vm: failed to build permission %s: %w", permission.UUID, err)
 		}
@@ -119,15 +129,29 @@ func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ r
 		}
 	}
 
+	if systemUserIDs, ok := rs.GetProfileStringValue(profile, fieldSystemUserSubjectIDs); ok {
+		for _, userID := range strings.Split(systemUserIDs, profileListSeparator) {
+			userResourceID := &v2.ResourceId{ResourceType: userResourceType.Id, Resource: userID}
+			grants = append(grants, grant.NewGrant(resource, assignedEntitlement, userResourceID,
+				grant.WithAnnotation(&v2.GrantImmutable{})))
+		}
+	}
+
 	return grants, &rs.SyncOpResults{}, nil
 }
 
+// parseIntoPermissionResource stores the permission's subjects on its profile
+// as synced resource IDs, expanding AllUsers and AllAdmins over usersByUUID.
+// The expanded IDs are sorted because that expansion walks a map.
 func parseIntoPermissionResource(
+	ctx context.Context,
 	permission *client.Permission,
 	parentResourceID *v2.ResourceId,
 	usersByUUID map[string]client.User,
 	groupsByUUID map[string]string,
+	loggedSubjectTypes map[string]struct{},
 ) (*v2.Resource, error) {
+	l := ctxzap.Extract(ctx)
 	actionList := strings.Join(permission.Actions, " ")
 	profile := map[string]any{
 		fieldName: permission.Name,
@@ -136,6 +160,7 @@ func parseIntoPermissionResource(
 	}
 
 	var userIDs, groupIDs []string
+	var allUsers, allAdmins bool
 	for _, subject := range permission.Subjects {
 		switch subject.Type {
 		case subjectTypeUser:
@@ -150,13 +175,54 @@ func parseIntoPermissionResource(
 				return nil, err
 			}
 			groupIDs = append(groupIDs, groupID)
+		case subjectTypeAllUsers:
+			allUsers = true
+		case subjectTypeAllAdmins:
+			allAdmins = true
+		default:
+			if loggedSubjectTypes == nil {
+				loggedSubjectTypes = map[string]struct{}{}
+			}
+			if _, seen := loggedSubjectTypes[subject.Type]; seen {
+				continue
+			}
+			loggedSubjectTypes[subject.Type] = struct{}{}
+			l.Warn("baton-tenable-vm: skipping permission subject of a type this connector does not model",
+				zap.String("permission_uuid", permission.UUID.String()),
+				zap.String("subject_type", subject.Type),
+			)
 		}
 	}
+
+	var systemUserIDs []string
+	adminFound := false
+	if allUsers || allAdmins {
+		for _, user := range usersByUUID {
+			isAdmin := allAdmins && isAdminUser(user)
+			adminFound = adminFound || isAdmin
+			if !allUsers && !isAdmin {
+				continue
+			}
+			systemUserIDs = append(systemUserIDs, strconv.Itoa(user.ID))
+		}
+		userIDs = excludeIDs(userIDs, systemUserIDs)
+	}
+	slices.Sort(systemUserIDs)
+	if allAdmins && !allUsers && !adminFound && len(usersByUUID) > 0 {
+		l.Warn("baton-tenable-vm: AllAdmins subject matched no administrator, so its grants are omitted; "+
+			"the API key needs the Administrator role to read the permission level and roles of each user",
+			zap.String("permission_uuid", permission.UUID.String()),
+		)
+	}
+
 	if len(userIDs) > 0 {
 		profile[fieldUserSubjectIDs] = strings.Join(userIDs, profileListSeparator)
 	}
 	if len(groupIDs) > 0 {
 		profile[fieldGroupSubjectIDs] = strings.Join(groupIDs, profileListSeparator)
+	}
+	if len(systemUserIDs) > 0 {
+		profile[fieldSystemUserSubjectIDs] = strings.Join(systemUserIDs, profileListSeparator)
 	}
 
 	options := []rs.ResourceOption{
@@ -255,6 +321,13 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 			isGranted = true
 		}
 	}
+	// Removing an explicit subject would leave this access in place.
+	if coveredByContainerWideSubject(permission.Subjects, *user) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
+				"change the permission's subjects in Tenable instead",
+			principal.Id.Resource, permissionUUID)
+	}
 	if !isGranted {
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
@@ -274,6 +347,47 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 	}
 
 	return nil, nil
+}
+
+func isAdminUser(u client.User) bool {
+	return u.Permissions == adminUserPermissionLevel ||
+		slices.ContainsFunc(u.RbacRoles, func(r client.Role) bool {
+			return r.Name == adminRoleName
+		})
+}
+
+// coveredByContainerWideSubject reports access that remains after the user's own
+// subject is removed. AllUsers covers every user. AllAdmins covers administrators.
+func coveredByContainerWideSubject(subjects []client.TenableObject, user client.User) bool {
+	for _, subject := range subjects {
+		switch subject.Type {
+		case subjectTypeAllUsers:
+			return true
+		case subjectTypeAllAdmins:
+			if isAdminUser(user) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// excludeIDs drops ids the container-wide expansion already covers, so Grants emits one grant.
+func excludeIDs(ids []string, drop []string) []string {
+	if len(ids) == 0 || len(drop) == 0 {
+		return ids
+	}
+	skip := make(map[string]struct{}, len(drop))
+	for _, id := range drop {
+		skip[id] = struct{}{}
+	}
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := skip[id]; !ok {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 func newPermissionBuilder(cli *client.TenableVMClient, con *Connector) *permissionBuilder {

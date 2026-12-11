@@ -25,6 +25,8 @@ The connector also offers the option to opt into enabling existing disabled acco
 
 Tenable VM users always hold exactly one role, so revoking a role moves the user to the built-in **Basic** role. The Basic role itself can't be revoked.
 
+Revoke cannot remove access a user holds through an **AllUsers** or **AllAdmins** subject, even when the permission also names that user directly. The call returns an error and the subjects stay as they are. Remove that subject in Tenable. An explicit user that those subjects do not cover can still be revoked.
+
 ### Connector actions
 
 Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
@@ -63,6 +65,19 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
     secret key.
   </Step>
 </Steps>
+
+<Warning>
+  Permissions whose subject is **AllAdmins** expand to the administrators the
+  connector can identify, which needs an API key that can read the permission
+  level and the roles of every user. To a key without the Administrator [64]
+  role, Tenable's user list returns only the `uuid`, `id`, `username` and
+  `email` of each user. With such a key the connector writes a warning to the
+  log, syncs the permission without its AllAdmins grants, and continues. Give
+  the key the Administrator [64] role and sync again to get those grants. If a
+  key loses that role after a sync that included AllAdmins grants, the next
+  sync does not include them, and ConductorOne removes them.
+</Warning>
+
 **That's it!** Next, move on to the connector configuration instructions.
 
 ## Configure the Tenable VM connector
