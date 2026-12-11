@@ -4,7 +4,7 @@
 
 `baton-tenable-vm` is a connector for [Tenable Vulnerability Management](https://www.tenable.com/products/vulnerability-management) built using the [Baton SDK](https://github.com/conductorone/baton-sdk).
 
-Check out [Baton](https://github.com/conductorone/baton) to learn more the project in general.
+Check out [Baton](https://github.com/conductorone/baton-sdk) to learn more the project in general.
 
 # Getting Started
 
@@ -20,13 +20,12 @@ baton resources
 
 ```
 docker run --rm -v $(pwd):/out -e BATON_ACCESS_KEY=accessKey -e BATON_SECRET_KEY=secretKey public.ecr.aws/conductorone/baton-tenable-vm:latest -f "/out/sync.c1z"
-docker run --rm -v $(pwd):/out ghcr.io/conductorone/baton:latest -f "/out/sync.c1z" resources
 ```
 
 ## source
 
 ```
-go install github.com/conductorone/baton/cmd/baton@main
+git clone --depth 1 https://github.com/ConductorOne/baton-sdk && (cd baton-sdk && go install ./cmd/baton)
 go install github.com/conductorone/baton-tenable-vm/cmd/baton-tenable-vm@main
 
 baton-tenable-vm
