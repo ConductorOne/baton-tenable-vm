@@ -25,6 +25,8 @@ The connector also offers the option to opt into enabling existing disabled acco
 
 Tenable VM users always hold exactly one role, so revoking a role moves the user to the built-in **Basic** role. The Basic role itself can't be revoked.
 
+Revoke cannot remove access a user holds through an **AllUsers** or **AllAdmins** subject, even when the permission also names that user directly. The call returns an error and the subjects stay as they are. Remove that subject in Tenable. An explicit user that those subjects do not cover can still be revoked.
+
 ### Connector actions
 
 Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.

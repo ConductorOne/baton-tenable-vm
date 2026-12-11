@@ -75,8 +75,9 @@ func (o *permissionBuilder) List(ctx context.Context, parentResourceID *v2.Resou
 	}
 
 	var resources []*v2.Resource
+	loggedSubjectTypes := map[string]struct{}{}
 	for _, permission := range permissions {
-		permissionResource, err := parseIntoPermissionResource(ctx, &permission, parentResourceID, usersByUUID, groupsByUUID)
+		permissionResource, err := parseIntoPermissionResource(ctx, &permission, parentResourceID, usersByUUID, groupsByUUID, loggedSubjectTypes)
 		if err != nil {
 			return nil, &rs.SyncOpResults{Annotations: outputAnnos}, fmt.Errorf("baton-tenable-vm: failed to build permission %s: %w", permission.UUID, err)
 		}
@@ -148,6 +149,7 @@ func parseIntoPermissionResource(
 	parentResourceID *v2.ResourceId,
 	usersByUUID map[string]client.User,
 	groupsByUUID map[string]string,
+	loggedSubjectTypes map[string]struct{},
 ) (*v2.Resource, error) {
 	l := ctxzap.Extract(ctx)
 	actionList := strings.Join(permission.Actions, " ")
@@ -159,7 +161,6 @@ func parseIntoPermissionResource(
 
 	var userIDs, groupIDs []string
 	var allUsers, allAdmins bool
-	explicitUsers := make(map[string]struct{})
 	for _, subject := range permission.Subjects {
 		switch subject.Type {
 		case subjectTypeUser:
@@ -168,7 +169,6 @@ func parseIntoPermissionResource(
 				return nil, err
 			}
 			userIDs = append(userIDs, userID)
-			explicitUsers[userID] = struct{}{}
 		case subjectTypeGroup:
 			groupID, err := getGroupResourceId(subject.UUID.String(), groupsByUUID)
 			if err != nil {
@@ -180,7 +180,14 @@ func parseIntoPermissionResource(
 		case subjectTypeAllAdmins:
 			allAdmins = true
 		default:
-			l.Debug("baton-tenable-vm: skipping permission subject of a type this connector does not model",
+			if loggedSubjectTypes == nil {
+				loggedSubjectTypes = map[string]struct{}{}
+			}
+			if _, seen := loggedSubjectTypes[subject.Type]; seen {
+				continue
+			}
+			loggedSubjectTypes[subject.Type] = struct{}{}
+			l.Warn("baton-tenable-vm: skipping permission subject of a type this connector does not model",
 				zap.String("permission_uuid", permission.UUID.String()),
 				zap.String("subject_type", subject.Type),
 			)
@@ -189,16 +196,16 @@ func parseIntoPermissionResource(
 
 	var systemUserIDs []string
 	adminFound := false
-	for _, user := range usersByUUID {
-		isAdmin := allAdmins && isAdminUser(user)
-		adminFound = adminFound || isAdmin
-		if !allUsers && !isAdmin {
-			continue
+	if allUsers || allAdmins {
+		for _, user := range usersByUUID {
+			isAdmin := allAdmins && isAdminUser(user)
+			adminFound = adminFound || isAdmin
+			if !allUsers && !isAdmin {
+				continue
+			}
+			systemUserIDs = append(systemUserIDs, strconv.Itoa(user.ID))
 		}
-		userID := strconv.Itoa(user.ID)
-		if _, explicit := explicitUsers[userID]; !explicit {
-			systemUserIDs = append(systemUserIDs, userID)
-		}
+		userIDs = excludeIDs(userIDs, systemUserIDs)
 	}
 	slices.Sort(systemUserIDs)
 	if allAdmins && !allUsers && !adminFound && len(usersByUUID) > 0 {
@@ -314,13 +321,14 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 			isGranted = true
 		}
 	}
+	// Removing an explicit subject would leave this access in place.
+	if coveredByContainerWideSubject(permission.Subjects, *user) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
+				"change the permission's subjects in Tenable instead",
+			principal.Id.Resource, permissionUUID)
+	}
 	if !isGranted {
-		if coveredByContainerWideSubject(permission.Subjects, *user) {
-			return nil, status.Errorf(codes.FailedPrecondition,
-				"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
-					"change the permission's subjects in Tenable instead",
-				principal.Id.Resource, permissionUUID)
-		}
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
 
@@ -348,8 +356,8 @@ func isAdminUser(u client.User) bool {
 		})
 }
 
-// coveredByContainerWideSubject keeps Revoke from reporting as already revoked
-// access that a subject naming no user still grants.
+// coveredByContainerWideSubject reports access that remains after the user's own
+// subject is removed. AllUsers covers every user. AllAdmins covers administrators.
 func coveredByContainerWideSubject(subjects []client.TenableObject, user client.User) bool {
 	for _, subject := range subjects {
 		switch subject.Type {
@@ -362,6 +370,24 @@ func coveredByContainerWideSubject(subjects []client.TenableObject, user client.
 		}
 	}
 	return false
+}
+
+// excludeIDs drops ids the container-wide expansion already covers, so Grants emits one grant.
+func excludeIDs(ids []string, drop []string) []string {
+	if len(ids) == 0 || len(drop) == 0 {
+		return ids
+	}
+	skip := make(map[string]struct{}, len(drop))
+	for _, id := range drop {
+		skip[id] = struct{}{}
+	}
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := skip[id]; !ok {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 func newPermissionBuilder(cli *client.TenableVMClient, con *Connector) *permissionBuilder {
