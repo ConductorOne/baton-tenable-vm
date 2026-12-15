@@ -226,8 +226,8 @@ func seed(s *State) {
 			CreatedBy: emailEve,
 		},
 		{
-			// AllUsers carries no uuid or name: the connector expands it to
-			// every user, so this permission yields one grant per user.
+			// AllUsers carries no uuid or name: the connector grants it to the
+			// container, which expands to every user.
 			UUID: permAllUsersUUID, Name: "All Assets [CanView] for everyone",
 			Actions: []string{actionCanView},
 			Objects: []PermissionObject{{Type: objectTypeAllAssets}},
@@ -238,8 +238,8 @@ func seed(s *State) {
 			CreatedBy: createdBySystem,
 		},
 		{
-			// AllAdmins next to an explicit User: Alice comes from the expansion,
-			// Bob from his own subject, and neither may appear twice.
+			// AllAdmins next to an explicit User: Alice comes from the container
+			// expansion, Bob from his own subject.
 			UUID: permAllAdminsUUID, Name: "Administrative baseline",
 			Actions: []string{actionCanView, actionCanEdit},
 			Objects: []PermissionObject{{Type: objectTypeAllAssets}},

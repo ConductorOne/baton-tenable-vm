@@ -2,7 +2,7 @@
 
 1. What resources does the connector sync?
 
-- Tenable connector syncs Users, Groups, Roles and Permisssions.
+- Tenable connector syncs Users, Groups, Roles, Permisssions and the Container. The Container is what permissions with an AllUsers or AllAdmins subject expand from.
 
 2. Can the connector provision any resources? If so, which ones?
 

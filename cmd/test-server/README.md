@@ -51,6 +51,13 @@ one combining **`AllAdmins`** with a `User`, and the system-generated
 **Administrators** permission exactly as the
 [list-permissions](https://developer.tenable.com/reference/io-v3-access-control-permissions-list)
 example shows it (all-zero UUID, `AllAdmins` on `AllObjects`, no `created_at`).
+The docs
+([permission-create](https://developer.tenable.com/reference/io-v3-access-control-permission-create))
+say `AllUsers` and `AllAdmins` ignore `uuid` and `name`, so these seeds carry
+neither. The connector grants those permissions to the container, and the SDK
+expands them from its `member` and `admin` entitlements. Alice is the only
+seeded administrator, so `AllAdmins` must resolve to exactly her. Do not remove
+these seeds to make the suite quieter.
 
 ## Running locally
 
@@ -98,17 +105,7 @@ These are intentional: the mock follows the **docs**, not the connector
    docs-faithful response. Track as a follow-up — do not "fix" the mock
    to match the connector.
 
-2. **Permission subjects `AllUsers` and `AllAdmins` carry no `uuid`.** The
-   `PermissionSubject.type` enum
-   ([permission-create](https://developer.tenable.com/reference/io-v3-access-control-permission-create))
-   declares four values: `User`, `UserGroup`, `AllUsers`, `AllAdmins`, and
-   the last two are documented as ignoring `uuid` and `name`. The connector
-   expands them against the user list it already fetches, so these two seeds
-   are what give the expansion and its dedup anything to work on. Alice is
-   the only seeded administrator, so `AllAdmins` must resolve to exactly her.
-   Do not remove these seeds to make the suite quieter.
-
-3. **`All Users` membership changes are refused.** `membership_fixed` is
+2. **`All Users` membership changes are refused.** `membership_fixed` is
    documented as "users cannot be added to or removed from this group", so
    the mock rejects add/remove against group 0. The endpoint
    ([groups-add-user](https://developer.tenable.com/reference/groups-add-user))

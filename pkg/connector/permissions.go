@@ -102,9 +102,9 @@ func (o *permissionBuilder) Entitlements(_ context.Context, resource *v2.Resourc
 	return entitlements, &rs.SyncOpResults{}, nil
 }
 
-// Grants emits one grant per subject of the permission. List() already resolved
-// the subject UUIDs into synced resource IDs and stored them on the resource, so
-// this phase issues no API call at all.
+// Grants emits one grant per user and group subject, and one expandable grant
+// to the container for an AllUsers or AllAdmins subject. List() already resolved
+// the subjects and stored them on the resource, so this phase issues no API call.
 func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Grant, *rs.SyncOpResults, error) {
 	var grants []*v2.Grant
 	profile := resource.GetProfile()
@@ -129,20 +129,28 @@ func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ r
 		}
 	}
 
-	if systemUserIDs, ok := rs.GetProfileStringValue(profile, fieldSystemUserSubjectIDs); ok {
-		for _, userID := range strings.Split(systemUserIDs, profileListSeparator) {
-			userResourceID := &v2.ResourceId{ResourceType: userResourceType.Id, Resource: userID}
-			grants = append(grants, grant.NewGrant(resource, assignedEntitlement, userResourceID,
-				grant.WithAnnotation(&v2.GrantImmutable{})))
+	if subjectTypes, ok := rs.GetProfileStringValue(profile, fieldContainerSubjects); ok {
+		containerID := &v2.ResourceId{ResourceType: containerResourceType.Id, Resource: containerResourceID}
+		for _, subjectType := range strings.Split(subjectTypes, profileListSeparator) {
+			slug := containerMemberEntitlement
+			if subjectType == subjectTypeAllAdmins {
+				slug = containerAdminEntitlement
+			}
+			expandableMsg := &v2.GrantExpandable{
+				EntitlementIds:  []string{containerEntitlementID(slug)},
+				Shallow:         true,
+				ResourceTypeIds: []string{userResourceType.Id},
+			}
+			grants = append(grants, grant.NewGrant(resource, assignedEntitlement, containerID,
+				grant.WithAnnotation(expandableMsg, &v2.GrantImmutable{})))
 		}
 	}
 
 	return grants, &rs.SyncOpResults{}, nil
 }
 
-// parseIntoPermissionResource stores the permission's subjects on its profile
-// as synced resource IDs, expanding AllUsers and AllAdmins over usersByUUID.
-// The expanded IDs are sorted because that expansion walks a map.
+// parseIntoPermissionResource stores the permission's subjects on its profile:
+// users and groups as synced resource IDs, AllUsers and AllAdmins by type.
 func parseIntoPermissionResource(
 	ctx context.Context,
 	permission *client.Permission,
@@ -159,8 +167,7 @@ func parseIntoPermissionResource(
 		"actions": actionList,
 	}
 
-	var userIDs, groupIDs []string
-	var allUsers, allAdmins bool
+	var userIDs, groupIDs, containerSubjectTypes []string
 	for _, subject := range permission.Subjects {
 		switch subject.Type {
 		case subjectTypeUser:
@@ -175,14 +182,11 @@ func parseIntoPermissionResource(
 				return nil, err
 			}
 			groupIDs = append(groupIDs, groupID)
-		case subjectTypeAllUsers:
-			allUsers = true
-		case subjectTypeAllAdmins:
-			allAdmins = true
-		default:
-			if loggedSubjectTypes == nil {
-				loggedSubjectTypes = map[string]struct{}{}
+		case subjectTypeAllUsers, subjectTypeAllAdmins:
+			if !slices.Contains(containerSubjectTypes, subject.Type) {
+				containerSubjectTypes = append(containerSubjectTypes, subject.Type)
 			}
+		default:
 			if _, seen := loggedSubjectTypes[subject.Type]; seen {
 				continue
 			}
@@ -194,35 +198,15 @@ func parseIntoPermissionResource(
 		}
 	}
 
-	var systemUserIDs []string
-	adminFound := false
-	if allUsers || allAdmins {
-		for _, user := range usersByUUID {
-			isAdmin := allAdmins && isAdminUser(user)
-			adminFound = adminFound || isAdmin
-			if !allUsers && !isAdmin {
-				continue
-			}
-			systemUserIDs = append(systemUserIDs, strconv.Itoa(user.ID))
-		}
-		userIDs = excludeIDs(userIDs, systemUserIDs)
-	}
-	slices.Sort(systemUserIDs)
-	if allAdmins && !allUsers && !adminFound && len(usersByUUID) > 0 {
-		l.Warn("baton-tenable-vm: AllAdmins subject matched no administrator, so its grants are omitted; "+
-			"the API key needs the Administrator role to read the permission level and roles of each user",
-			zap.String("permission_uuid", permission.UUID.String()),
-		)
-	}
-
 	if len(userIDs) > 0 {
 		profile[fieldUserSubjectIDs] = strings.Join(userIDs, profileListSeparator)
 	}
 	if len(groupIDs) > 0 {
 		profile[fieldGroupSubjectIDs] = strings.Join(groupIDs, profileListSeparator)
 	}
-	if len(systemUserIDs) > 0 {
-		profile[fieldSystemUserSubjectIDs] = strings.Join(systemUserIDs, profileListSeparator)
+	if len(containerSubjectTypes) > 0 {
+		slices.Sort(containerSubjectTypes)
+		profile[fieldContainerSubjects] = strings.Join(containerSubjectTypes, profileListSeparator)
 	}
 
 	options := []rs.ResourceOption{
@@ -321,14 +305,14 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 			isGranted = true
 		}
 	}
-	// Removing an explicit subject would leave this access in place.
-	if coveredByContainerWideSubject(permission.Subjects, *user) {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
-				"change the permission's subjects in Tenable instead",
-			principal.Id.Resource, permissionUUID)
-	}
 	if !isGranted {
+		// GrantAlreadyRevoked would report as removed an access the user still holds.
+		if coveredByContainerWideSubject(permission.Subjects, *user) {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
+					"change the permission's subjects in Tenable instead",
+				principal.Id.Resource, permissionUUID)
+		}
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
 
@@ -356,8 +340,8 @@ func isAdminUser(u client.User) bool {
 		})
 }
 
-// coveredByContainerWideSubject reports access that remains after the user's own
-// subject is removed. AllUsers covers every user. AllAdmins covers administrators.
+// coveredByContainerWideSubject reports whether an AllUsers subject, or an
+// AllAdmins subject for an administrator, gives the user this permission.
 func coveredByContainerWideSubject(subjects []client.TenableObject, user client.User) bool {
 	for _, subject := range subjects {
 		switch subject.Type {
@@ -370,24 +354,6 @@ func coveredByContainerWideSubject(subjects []client.TenableObject, user client.
 		}
 	}
 	return false
-}
-
-// excludeIDs drops ids the container-wide expansion already covers, so Grants emits one grant.
-func excludeIDs(ids []string, drop []string) []string {
-	if len(ids) == 0 || len(drop) == 0 {
-		return ids
-	}
-	skip := make(map[string]struct{}, len(drop))
-	for _, id := range drop {
-		skip[id] = struct{}{}
-	}
-	kept := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := skip[id]; !ok {
-			kept = append(kept, id)
-		}
-	}
-	return kept
 }
 
 func newPermissionBuilder(cli *client.TenableVMClient, con *Connector) *permissionBuilder {

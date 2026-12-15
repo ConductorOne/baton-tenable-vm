@@ -62,7 +62,7 @@ func TestParseIntoPermissionResource_HandledSubjects(t *testing.T) {
 		},
 	}
 
-	resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, groupsByUUID, nil)
+	resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, groupsByUUID, map[string]struct{}{})
 	if err != nil {
 		t.Fatalf("parseIntoPermissionResource: %v", err)
 	}
@@ -87,65 +87,44 @@ func TestParseIntoPermissionResource_ContainerWideSubjects(t *testing.T) {
 	bob := client.TenableObject{Type: subjectTypeUser, UUID: mustUUID(t, testUser2UUID)}
 
 	for _, tc := range []struct {
-		name         string
-		subjects     []client.TenableObject
-		wantExplicit string
-		wantSystem   string
+		name          string
+		subjects      []client.TenableObject
+		wantExplicit  string
+		wantContainer string
 	}{
-		{"AllUsers covers every user", []client.TenableObject{{Type: subjectTypeAllUsers}}, "", "1001,1002"},
-		{"AllAdmins covers administrators only", []client.TenableObject{{Type: subjectTypeAllAdmins}}, "", "1001"},
-		{"an explicit user covered by AllUsers is stored once", []client.TenableObject{{Type: subjectTypeAllUsers}, alice}, "", "1001,1002"},
-		{"an explicit non-admin stays beside AllAdmins", []client.TenableObject{{Type: subjectTypeAllAdmins}, bob}, "1002", "1001"},
-		{"an explicit admin covered by AllAdmins is stored once", []client.TenableObject{{Type: subjectTypeAllAdmins}, alice}, "", "1001"},
+		{"AllUsers alone", []client.TenableObject{{Type: subjectTypeAllUsers}}, "", "AllUsers"},
+		{"an explicit user beside AllUsers is kept", []client.TenableObject{{Type: subjectTypeAllUsers}, alice}, "1001", "AllUsers"},
+		{"an explicit admin beside AllAdmins is kept", []client.TenableObject{{Type: subjectTypeAllAdmins}, alice, bob}, "1001,1002", "AllAdmins"},
+		{"both container subjects", []client.TenableObject{{Type: subjectTypeAllUsers}, {Type: subjectTypeAllAdmins}}, "", "AllAdmins,AllUsers"},
 		{"an unknown type is skipped, the rest kept", []client.TenableObject{{Type: "BadType"}, bob}, "1002", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			perm := &client.Permission{UUID: mustUUID(t, testPermUUID), Name: tc.name, Subjects: tc.subjects}
-			resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, map[string]string{}, nil)
+			resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, map[string]string{}, map[string]struct{}{})
 			if err != nil {
 				t.Fatalf("parseIntoPermissionResource: %v", err)
 			}
 			explicit, _ := rs.GetProfileStringValue(resource.GetProfile(), fieldUserSubjectIDs)
-			system, _ := rs.GetProfileStringValue(resource.GetProfile(), fieldSystemUserSubjectIDs)
-			if explicit != tc.wantExplicit || system != tc.wantSystem {
-				t.Errorf("explicit = %q, system = %q; want %q, %q", explicit, system, tc.wantExplicit, tc.wantSystem)
+			container, _ := rs.GetProfileStringValue(resource.GetProfile(), fieldContainerSubjects)
+			if explicit != tc.wantExplicit || container != tc.wantContainer {
+				t.Errorf("explicit = %q, container = %q; want %q, %q", explicit, container, tc.wantExplicit, tc.wantContainer)
 			}
 		})
 	}
 }
 
-func TestGrants_ContainerWideGrantsAreImmutable(t *testing.T) {
-	perm := &client.Permission{UUID: mustUUID(t, testPermUUID), Subjects: []client.TenableObject{{Type: subjectTypeAllUsers}}}
+// An AllAdmins subject becomes one expandable grant to the container, and an
+// explicit subject on the same user stays a direct, revocable grant.
+func TestGrants_ContainerWideSubjectExpandsFromContainer(t *testing.T) {
 	usersByUUID, _ := testSubjectMaps(t)
-	resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, map[string]string{}, nil)
-	if err != nil {
-		t.Fatalf("parseIntoPermissionResource: %v", err)
-	}
-
-	grants, _, err := newPermissionBuilder(nil, nil).Grants(context.Background(), resource, rs.SyncOpAttrs{})
-	if err != nil || len(grants) != 1 {
-		t.Fatalf("Grants = %d grants, err %v; want 1", len(grants), err)
-	}
-	annos := annotations.Annotations(grants[0].GetAnnotations())
-	if !annos.Contains(&v2.GrantImmutable{}) {
-		t.Errorf("grant for %s is missing GrantImmutable", grants[0].GetPrincipal().GetId().GetResource())
-	}
-}
-
-func TestGrants_ExplicitAdminBesideAllAdminsIsImmutable(t *testing.T) {
-	usersByUUID := map[string]client.User{
-		testUserUUID:  {ID: 1001, UUID: testUserUUID, Permissions: 64},
-		testUser2UUID: {ID: 1002, UUID: testUser2UUID, Permissions: 16},
-	}
 	perm := &client.Permission{
 		UUID: mustUUID(t, testPermUUID),
 		Subjects: []client.TenableObject{
 			{Type: subjectTypeAllAdmins},
 			{Type: subjectTypeUser, UUID: mustUUID(t, testUserUUID)},
-			{Type: subjectTypeUser, UUID: mustUUID(t, testUser2UUID)},
 		},
 	}
-	resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, map[string]string{}, nil)
+	resource, err := parseIntoPermissionResource(context.Background(), perm, nil, usersByUUID, map[string]string{}, map[string]struct{}{})
 	if err != nil {
 		t.Fatalf("parseIntoPermissionResource: %v", err)
 	}
@@ -154,20 +133,23 @@ func TestGrants_ExplicitAdminBesideAllAdminsIsImmutable(t *testing.T) {
 		t.Fatalf("Grants = %d grants, err %v; want 2", len(grants), err)
 	}
 	for _, g := range grants {
-		id := g.GetPrincipal().GetId().GetResource()
 		annos := annotations.Annotations(g.GetAnnotations())
-		immutable := annos.Contains(&v2.GrantImmutable{})
-		switch id {
-		case "1001":
-			if !immutable {
-				t.Errorf("admin %s covered by AllAdmins is mutable", id)
+		switch principal := g.GetPrincipal().GetId(); principal.GetResourceType() {
+		case userResourceType.Id:
+			if annos.Contains(&v2.GrantImmutable{}) {
+				t.Errorf("explicit grant to %s is immutable", principal.GetResource())
 			}
-		case "1002":
-			if immutable {
-				t.Errorf("non-admin %s beside AllAdmins is immutable", id)
+		case containerResourceType.Id:
+			expandable := &v2.GrantExpandable{}
+			if ok, err := annos.Pick(expandable); err != nil || !ok {
+				t.Fatalf("container grant has no GrantExpandable (err %v)", err)
+			}
+			want := containerEntitlementID(containerAdminEntitlement)
+			if len(expandable.GetEntitlementIds()) != 1 || expandable.GetEntitlementIds()[0] != want || !expandable.GetShallow() {
+				t.Errorf("GrantExpandable = %v; want shallow expansion of %s", expandable, want)
 			}
 		default:
-			t.Errorf("unexpected principal %s", id)
+			t.Errorf("unexpected principal %v", principal)
 		}
 	}
 }
@@ -209,7 +191,7 @@ func TestParseIntoPermissionResource_UnknownSubjectTypeWarnsOnce(t *testing.T) {
 	}
 }
 
-func TestRevoke_ResidualContainerWideAccessIsRejected(t *testing.T) {
+func TestRevoke_ContainerWideSubjects(t *testing.T) {
 	aliceUUID := mustUUID(t, testUserUUID)
 	bobUUID := mustUUID(t, testUser2UUID)
 
@@ -289,18 +271,24 @@ func TestRevoke_ResidualContainerWideAccessIsRejected(t *testing.T) {
 		wantKeepType string
 	}{
 		{
-			name:     "AllUsers plus an explicit user",
-			permID:   "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1",
-			userID:   "1001",
-			subjects: []client.TenableObject{{Type: subjectTypeAllUsers}, {Type: subjectTypeUser, UUID: aliceUUID}},
-			wantCode: codes.FailedPrecondition,
+			name:         "AllUsers plus an explicit user",
+			permID:       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1",
+			userID:       "1001",
+			subjects:     []client.TenableObject{{Type: subjectTypeAllUsers}, {Type: subjectTypeUser, UUID: aliceUUID}},
+			wantCode:     codes.OK,
+			wantPuts:     1,
+			wantDropUser: aliceUUID,
+			wantKeepType: subjectTypeAllUsers,
 		},
 		{
-			name:     "AllAdmins plus an explicit administrator",
-			permID:   "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2",
-			userID:   "1001",
-			subjects: []client.TenableObject{{Type: subjectTypeAllAdmins}, {Type: subjectTypeUser, UUID: aliceUUID}},
-			wantCode: codes.FailedPrecondition,
+			name:         "AllAdmins plus an explicit administrator",
+			permID:       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2",
+			userID:       "1001",
+			subjects:     []client.TenableObject{{Type: subjectTypeAllAdmins}, {Type: subjectTypeUser, UUID: aliceUUID}},
+			wantCode:     codes.OK,
+			wantPuts:     1,
+			wantDropUser: aliceUUID,
+			wantKeepType: subjectTypeAllAdmins,
 		},
 		{
 			name:         "AllAdmins plus an explicit non-admin",
@@ -327,6 +315,13 @@ func TestRevoke_ResidualContainerWideAccessIsRejected(t *testing.T) {
 			userID:   "1001",
 			subjects: []client.TenableObject{{Type: subjectTypeAllUsers}},
 			wantCode: codes.FailedPrecondition,
+		},
+		{
+			name:     "AllAdmins and a non-admin with no explicit subject",
+			permID:   "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee6",
+			userID:   "1002",
+			subjects: []client.TenableObject{{Type: subjectTypeAllAdmins}},
+			wantCode: codes.OK,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

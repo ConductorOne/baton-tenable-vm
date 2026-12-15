@@ -14,6 +14,7 @@ sidebarTitle: Tenable Vulnerability Management
 | Groups      | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Roles       | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Permissions | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Container   | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                                                               |
 
 The Tenable VM connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
 
@@ -25,7 +26,7 @@ The connector also offers the option to opt into enabling existing disabled acco
 
 Tenable VM users always hold exactly one role, so revoking a role moves the user to the built-in **Basic** role. The Basic role itself can't be revoked.
 
-Revoke cannot remove access a user holds through an **AllUsers** or **AllAdmins** subject, even when the permission also names that user directly. The call returns an error and the subjects stay as they are. Remove that subject in Tenable. An explicit user that those subjects do not cover can still be revoked.
+A permission whose subject is **AllUsers** or **AllAdmins** is granted to every user, or to every administrator, through the Tenable VM container. C1 shows these grants as coming from the container and does not offer to revoke them. To remove that access, change the subjects of the permission in Tenable. If the permission also names a user directly, revoking that user's grant removes only the direct subject, and the user keeps the access through the container.
 
 ### Connector actions
 
@@ -67,15 +68,10 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
 </Steps>
 
 <Warning>
-  Permissions whose subject is **AllAdmins** expand to the administrators the
-  connector can identify, which needs an API key that can read the permission
-  level and the roles of every user. To a key without the Administrator [64]
-  role, Tenable's user list returns only the `uuid`, `id`, `username` and
-  `email` of each user. With such a key the connector writes a warning to the
-  log, syncs the permission without its AllAdmins grants, and continues. Give
-  the key the Administrator [64] role and sync again to get those grants. If a
-  key loses that role after a sync that included AllAdmins grants, the next
-  sync does not include them, and ConductorOne removes them.
+  Generate the API key as a user with the **Administrator** role. With a key
+  from a lower role, permissions whose subject is **AllAdmins** sync without
+  grants, and if the key loses that role, the next sync removes those grants
+  from C1.
 </Warning>
 
 **That's it!** Next, move on to the connector configuration instructions.
