@@ -103,8 +103,9 @@ func (o *permissionBuilder) Entitlements(_ context.Context, resource *v2.Resourc
 }
 
 // Grants emits one grant per user and group subject, and one expandable grant
-// to the container for an AllUsers or AllAdmins subject. List() already resolved
-// the subjects and stored them on the resource, so this phase issues no API call.
+// to the container that lists every AllUsers and AllAdmins source: two grants
+// to the same principal would share an ID and the store would keep only one.
+// List() already resolved the subjects, so this phase issues no API call.
 func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Grant, *rs.SyncOpResults, error) {
 	var grants []*v2.Grant
 	profile := resource.GetProfile()
@@ -131,19 +132,21 @@ func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ r
 
 	if subjectTypes, ok := rs.GetProfileStringValue(profile, fieldContainerSubjects); ok {
 		containerID := &v2.ResourceId{ResourceType: containerResourceType.Id, Resource: containerResourceID}
+		var entitlementIDs []string
 		for _, subjectType := range strings.Split(subjectTypes, profileListSeparator) {
 			slug := containerMemberEntitlement
 			if subjectType == subjectTypeAllAdmins {
 				slug = containerAdminEntitlement
 			}
-			expandableMsg := &v2.GrantExpandable{
-				EntitlementIds:  []string{containerEntitlementID(slug)},
-				Shallow:         true,
-				ResourceTypeIds: []string{userResourceType.Id},
-			}
-			grants = append(grants, grant.NewGrant(resource, assignedEntitlement, containerID,
-				grant.WithAnnotation(expandableMsg, &v2.GrantImmutable{})))
+			entitlementIDs = append(entitlementIDs, containerEntitlementID(slug))
 		}
+		expandableMsg := &v2.GrantExpandable{
+			EntitlementIds:  entitlementIDs,
+			Shallow:         true,
+			ResourceTypeIds: []string{userResourceType.Id},
+		}
+		grants = append(grants, grant.NewGrant(resource, assignedEntitlement, containerID,
+			grant.WithAnnotation(expandableMsg, &v2.GrantImmutable{})))
 	}
 
 	return grants, &rs.SyncOpResults{}, nil
