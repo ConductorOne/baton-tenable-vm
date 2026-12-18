@@ -45,21 +45,18 @@ func (o *containerBuilder) List(_ context.Context, parentResourceID *v2.Resource
 func (o *containerBuilder) Entitlements(_ context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Entitlement, *rs.SyncOpResults, error) {
 	return []*v2.Entitlement{
 		entitlement.NewAssignmentEntitlement(resource, containerMemberEntitlement,
-			entitlement.WithGrantableTo(userResourceType),
 			entitlement.WithDisplayName("Container member"),
 			entitlement.WithDescription("Every user of the Tenable VM container"),
 		),
 		entitlement.NewAssignmentEntitlement(resource, containerAdminEntitlement,
-			entitlement.WithGrantableTo(userResourceType),
 			entitlement.WithDisplayName("Container administrator"),
 			entitlement.WithDescription("Users of the Tenable VM container with the Administrator role"),
 		),
 	}, &rs.SyncOpResults{}, nil
 }
 
-// Grants emits member for every user and admin for each user isAdminUser
-// matches. A key that cannot read the permission level and roles of users gets
-// no admin grants, which the Warn reports once per sync.
+// Grants emits no admin grants when the key cannot read users' permission
+// level and roles.
 func (o *containerBuilder) Grants(ctx context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Grant, *rs.SyncOpResults, error) {
 	outputAnnos := annotations.New()
 	users, annos, err := o.client.GetUsers(ctx)
@@ -72,10 +69,12 @@ func (o *containerBuilder) Grants(ctx context.Context, resource *v2.Resource, _ 
 	admins := 0
 	for _, user := range users {
 		userResourceID := &v2.ResourceId{ResourceType: userResourceType.Id, Resource: strconv.Itoa(user.ID)}
-		grants = append(grants, grant.NewGrant(resource, containerMemberEntitlement, userResourceID))
+		grants = append(grants, grant.NewGrant(resource, containerMemberEntitlement, userResourceID,
+			grant.WithAnnotation(&v2.GrantImmutable{})))
 		if isAdminUser(user) {
 			admins++
-			grants = append(grants, grant.NewGrant(resource, containerAdminEntitlement, userResourceID))
+			grants = append(grants, grant.NewGrant(resource, containerAdminEntitlement, userResourceID,
+				grant.WithAnnotation(&v2.GrantImmutable{})))
 		}
 	}
 	if admins == 0 && len(users) > 0 {
