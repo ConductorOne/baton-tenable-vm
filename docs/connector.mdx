@@ -42,7 +42,11 @@ Connector actions are custom capabilities that extend C1 automations with app-sp
 Each setup method requires you to pass in credentials generated in Tenable VM. Gather these credentials before you move on.
 
 <Warning>
-  A user with Administrator user role in Tenable VM must perform this task.
+  A user with the **Administrator** role in Tenable VM must generate the API
+  key. With a key from a lower role, every user syncs as disabled, and role
+  assignments and grants of permissions whose subject is **AllAdmins** don't
+  sync. If that user later loses the Administrator role, the next sync removes
+  those grants from C1.
 </Warning>
 
 <Note>
@@ -66,13 +70,6 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
     secret key.
   </Step>
 </Steps>
-
-<Warning>
-  Generate the API key as a user with the **Administrator** role. With a key
-  from a lower role, permissions whose subject is **AllAdmins** sync without
-  grants, and if the key loses that role, the next sync removes those grants
-  from C1.
-</Warning>
 
 **That's it!** Next, move on to the connector configuration instructions.
 
