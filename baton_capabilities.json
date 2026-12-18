@@ -3,6 +3,16 @@
   "resourceTypeCapabilities": [
     {
       "resourceType": {
+        "id": "container",
+        "displayName": "Container"
+      },
+      "capabilities": [
+        "CAPABILITY_SYNC"
+      ],
+      "permissions": {}
+    },
+    {
+      "resourceType": {
         "id": "group",
         "displayName": "Group",
         "traits": [

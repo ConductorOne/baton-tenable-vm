@@ -28,3 +28,8 @@ var permissionResourceType = &v2.ResourceType{
 	DisplayName: "Permission",
 	Traits:      []v2.ResourceType_Trait{v2.ResourceType_TRAIT_ROLE},
 }
+
+var containerResourceType = &v2.ResourceType{
+	Id:          "container",
+	DisplayName: "Container",
+}

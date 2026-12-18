@@ -31,6 +31,7 @@ func (d *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.Reso
 		newRoleBuilder(d.client, d),
 		newGroupBuilder(d.client, d),
 		newPermissionBuilder(d.client, d),
+		newContainerBuilder(d.client),
 	}
 }
 

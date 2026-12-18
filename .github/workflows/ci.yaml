@@ -53,6 +53,26 @@ jobs:
           baton-entitlement: role:a1b2c3d4-e5f6-7890-abcd-ef1234567890:assigned
           baton-principal: "1002"
           baton-principal-type: user
+      # AllUsers keeps an expanded grant for 1004 after the revoke, so
+      # sync-test's "no grant left" check cannot be used here.
+      - name: Revoke a permission also held through AllUsers
+        run: |
+          set -euo pipefail
+          C1Z=container-wide.c1z
+          PERM=a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a0
+          ENT=permission:$PERM:assigned
+          DAVE=44444444-4444-4444-8444-444444444444
+          subjects() {
+            curl -sf -H "X-ApiKeys: accessKey=$BATON_ACCESS_KEY; secretKey=$BATON_SECRET_KEY" \
+              "$BATON_BASE_URL/api/v3/access-control/permissions/$PERM" | jq -c '[.subjects[] | .uuid // .type]'
+          }
+          ./baton-tenable-vm --file "$C1Z"
+          ./baton-tenable-vm --file "$C1Z" --grant-entitlement "$ENT" --grant-principal 1004 --grant-principal-type user
+          subjects | jq -e --arg u "$DAVE" 'index($u) != null'
+          ./baton-tenable-vm --file "$C1Z"
+          ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
+          subjects | jq -e --arg u "$DAVE" 'index($u) == null'
+          ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
       # enable_account / disable_account actions — Bob starts enabled.
       # Action names match RegisterActionManager (not the enable_user defaults).
       - name: Account status lifecycle

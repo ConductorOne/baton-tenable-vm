@@ -14,6 +14,7 @@ sidebarTitle: Tenable Vulnerability Management
 | Groups      | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Roles       | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Permissions | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Container   | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                                                               |
 
 The Tenable VM connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
 
@@ -24,6 +25,8 @@ When deprovisioning an account, the Tenable connector **disables** the account, 
 The connector also offers the option to opt into enabling existing disabled accounts if new app access is requested and approved.
 
 Tenable VM users always hold exactly one role, so revoking a role moves the user to the built-in **Basic** role. The Basic role itself can't be revoked.
+
+A permission whose subject is **AllUsers** or **AllAdmins** is granted to every user, or to every administrator, through the Tenable VM container. C1 shows these grants as coming from the container and does not offer to revoke them. To remove that access, change the subjects of the permission in Tenable. If the permission also names a user directly, revoking that user's grant removes only the direct subject, and the user keeps the access through the container.
 
 ### Connector actions
 
@@ -39,7 +42,11 @@ Connector actions are custom capabilities that extend C1 automations with app-sp
 Each setup method requires you to pass in credentials generated in Tenable VM. Gather these credentials before you move on.
 
 <Warning>
-  A user with Administrator user role in Tenable VM must perform this task.
+  A user with the **Administrator** role in Tenable VM must generate the API
+  key. With a key from a lower role, every user syncs as disabled, and role
+  assignments and grants of permissions whose subject is **AllAdmins** don't
+  sync. If that user later loses the Administrator role, the next sync removes
+  those grants from C1.
 </Warning>
 
 <Note>
@@ -63,6 +70,7 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
     secret key.
   </Step>
 </Steps>
+
 **That's it!** Next, move on to the connector configuration instructions.
 
 ## Configure the Tenable VM connector
