@@ -16,8 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 const (
@@ -102,10 +100,8 @@ func (o *permissionBuilder) Entitlements(_ context.Context, resource *v2.Resourc
 	return entitlements, &rs.SyncOpResults{}, nil
 }
 
-// Grants emits one grant per user and group subject, and one expandable grant
-// to the container that lists every AllUsers and AllAdmins source: two grants
+// Grants emits a single container grant for AllUsers and AllAdmins: two grants
 // to the same principal would share an ID and the store would keep only one.
-// List() already resolved the subjects, so this phase issues no API call.
 func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Grant, *rs.SyncOpResults, error) {
 	var grants []*v2.Grant
 	profile := resource.GetProfile()
@@ -152,8 +148,6 @@ func (o *permissionBuilder) Grants(_ context.Context, resource *v2.Resource, _ r
 	return grants, &rs.SyncOpResults{}, nil
 }
 
-// parseIntoPermissionResource stores the permission's subjects on its profile:
-// users and groups as synced resource IDs, AllUsers and AllAdmins by type.
 func parseIntoPermissionResource(
 	ctx context.Context,
 	permission *client.Permission,
@@ -309,13 +303,6 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 		}
 	}
 	if !isGranted {
-		// GrantAlreadyRevoked would report as removed an access the user still holds.
-		if coveredByContainerWideSubject(permission.Subjects, *user) {
-			return nil, status.Errorf(codes.FailedPrecondition,
-				"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
-					"change the permission's subjects in Tenable instead",
-				principal.Id.Resource, permissionUUID)
-		}
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
 
@@ -341,22 +328,6 @@ func isAdminUser(u client.User) bool {
 		slices.ContainsFunc(u.RbacRoles, func(r client.Role) bool {
 			return r.Name == adminRoleName
 		})
-}
-
-// coveredByContainerWideSubject reports whether an AllUsers subject, or an
-// AllAdmins subject for an administrator, gives the user this permission.
-func coveredByContainerWideSubject(subjects []client.TenableObject, user client.User) bool {
-	for _, subject := range subjects {
-		switch subject.Type {
-		case subjectTypeAllUsers:
-			return true
-		case subjectTypeAllAdmins:
-			if isAdminUser(user) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func newPermissionBuilder(cli *client.TenableVMClient, con *Connector) *permissionBuilder {
