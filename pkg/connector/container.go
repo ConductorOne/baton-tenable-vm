@@ -45,10 +45,14 @@ func (o *containerBuilder) List(_ context.Context, parentResourceID *v2.Resource
 func (o *containerBuilder) Entitlements(_ context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Entitlement, *rs.SyncOpResults, error) {
 	return []*v2.Entitlement{
 		entitlement.NewAssignmentEntitlement(resource, containerMemberEntitlement,
+			entitlement.WithGrantableTo(userResourceType),
+			entitlement.WithAnnotation(&v2.EntitlementImmutable{}),
 			entitlement.WithDisplayName("Container member"),
 			entitlement.WithDescription("Every user of the Tenable VM container"),
 		),
 		entitlement.NewAssignmentEntitlement(resource, containerAdminEntitlement,
+			entitlement.WithGrantableTo(userResourceType),
+			entitlement.WithAnnotation(&v2.EntitlementImmutable{}),
 			entitlement.WithDisplayName("Container administrator"),
 			entitlement.WithDescription("Users of the Tenable VM container with the Administrator role"),
 		),
