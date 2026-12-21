@@ -41,6 +41,7 @@ baton resources
 - Groups
 - Roles
 - Permissions
+- Container (what permissions with an AllUsers or AllAdmins subject expand from)
 
 # Contributing, Support and Issues
 
