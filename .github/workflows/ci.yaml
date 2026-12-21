@@ -64,14 +64,17 @@ jobs:
           DAVE=44444444-4444-4444-8444-444444444444
           subjects() {
             curl -sf -H "X-ApiKeys: accessKey=$BATON_ACCESS_KEY; secretKey=$BATON_SECRET_KEY" \
-              "$BATON_BASE_URL/api/v3/access-control/permissions/$PERM" | jq -c '[.subjects[] | .uuid // .type]'
+              "$BATON_BASE_URL/api/v3/access-control/permissions/$PERM" | jq -c '.subjects'
           }
+          has_all_users='any(.[]; .type == "AllUsers")'
+          has_dave='any(.[]; .type == "User" and .uuid == $u)'
+          subjects | jq -e "$has_all_users"
           ./baton-tenable-vm --file "$C1Z"
           ./baton-tenable-vm --file "$C1Z" --grant-entitlement "$ENT" --grant-principal 1004 --grant-principal-type user
-          subjects | jq -e --arg u "$DAVE" 'index($u) != null'
+          subjects | jq -e --arg u "$DAVE" "$has_all_users and $has_dave"
           ./baton-tenable-vm --file "$C1Z"
           ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
-          subjects | jq -e --arg u "$DAVE" 'index($u) == null'
+          subjects | jq -e --arg u "$DAVE" "$has_all_users and ($has_dave | not)"
           ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
       # enable_account / disable_account actions — Bob starts enabled.
       # Action names match RegisterActionManager (not the enable_user defaults).
