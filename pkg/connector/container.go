@@ -12,6 +12,8 @@ import (
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/conductorone/baton-tenable-vm/pkg/client"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -86,6 +88,23 @@ func (o *containerBuilder) Grants(ctx context.Context, resource *v2.Resource, _ 
 			"sync without grants; generate the API key as a user with the Administrator role")
 	}
 	return grants, &rs.SyncOpResults{Annotations: outputAnnos}, nil
+}
+
+func (o *containerBuilder) Grant(_ context.Context, _ *v2.Resource, entitlement *v2.Entitlement) (annotations.Annotations, error) {
+	return nil, containerProvisioningError(entitlement)
+}
+
+func (o *containerBuilder) Revoke(_ context.Context, grant *v2.Grant) (annotations.Annotations, error) {
+	return nil, containerProvisioningError(grant.GetEntitlement())
+}
+
+// containerProvisioningError explains that container membership follows the
+// Tenable user list and Administrator role, so it cannot be granted or revoked.
+func containerProvisioningError(entitlement *v2.Entitlement) error {
+	return status.Errorf(codes.FailedPrecondition,
+		"baton-tenable-vm: %s follows the Tenable user list and Administrator role and cannot be granted or revoked; "+
+			"to change who holds a permission through AllUsers or AllAdmins, change the permission's subjects in Tenable",
+		entitlement.GetId())
 }
 
 func containerEntitlementID(slug string) string {
