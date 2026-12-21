@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -303,6 +305,12 @@ func (o *permissionBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annota
 		}
 	}
 	if !isGranted {
+		if coveredByContainerWideSubject(permission.Subjects, *user) {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"baton-tenable-vm: user %s holds permission %s through an AllUsers or AllAdmins subject, which cannot be revoked for one user; "+
+					"change the permission's subjects in Tenable instead",
+				principal.Id.Resource, permissionUUID)
+		}
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
 
@@ -328,6 +336,22 @@ func isAdminUser(u client.User) bool {
 		slices.ContainsFunc(u.RbacRoles, func(r client.Role) bool {
 			return r.Name == adminRoleName
 		})
+}
+
+// coveredByContainerWideSubject reports whether an AllUsers subject, or an
+// AllAdmins subject for an administrator, gives the user this permission.
+func coveredByContainerWideSubject(subjects []client.TenableObject, user client.User) bool {
+	for _, subject := range subjects {
+		switch subject.Type {
+		case subjectTypeAllUsers:
+			return true
+		case subjectTypeAllAdmins:
+			if isAdminUser(user) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func newPermissionBuilder(cli *client.TenableVMClient, con *Connector) *permissionBuilder {

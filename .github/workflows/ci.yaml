@@ -75,7 +75,14 @@ jobs:
           ./baton-tenable-vm --file "$C1Z"
           ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
           subjects | jq -e --arg u "$DAVE" "$has_all_users and ($has_dave | not)"
-          ./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004"
+          # 1004 still holds the permission through AllUsers, so a second
+          # revoke must be refused instead of reported as already revoked.
+          if out=$(./baton-tenable-vm --file "$C1Z" --revoke-grant "$ENT:user:1004" 2>&1); then
+            echo "expected the revoke to be refused while AllUsers covers 1004"
+            exit 1
+          fi
+          grep -q "FailedPrecondition" <<<"$out"
+          subjects | jq -e "$has_all_users"
       # enable_account / disable_account actions — Bob starts enabled.
       # Action names match RegisterActionManager (not the enable_user defaults).
       - name: Account status lifecycle
