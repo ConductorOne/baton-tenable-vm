@@ -26,7 +26,7 @@ The connector also offers the option to opt into enabling existing disabled acco
 
 Tenable VM users always hold exactly one role, so revoking a role moves the user to the built-in **Basic** role. The Basic role itself can't be revoked.
 
-A permission whose subject is **AllUsers** or **AllAdmins** is granted to every user, or to every administrator, through the Tenable VM container. C1 shows these grants as coming from the container. The connector can't revoke them for one user: a revoke request for that access fails and names the permission. To remove that access, change the subjects of the permission in Tenable. If the permission also names a user directly, revoking that user's grant removes only the direct subject, and the user keeps the access through the container.
+A permission whose subject is **AllUsers** or **AllAdmins** is granted to every user, or to every administrator, through the Tenable VM container. C1 shows these grants as coming from the container. The connector can't revoke them for one user: the revoke fails with an error that says to change the permission's subjects in Tenable. If the permission also names a user directly, revoking that user's grant removes only the direct subject, and the user keeps the access through the container.
 
 ### Connector actions
 
@@ -43,10 +43,11 @@ Each setup method requires you to pass in credentials generated in Tenable VM. G
 
 <Warning>
   A user with the **Administrator** role in Tenable VM must generate the API
-  key. With a key from a lower role, every user syncs as disabled, and role
-  assignments and grants of permissions whose subject is **AllAdmins** don't
-  sync. If that user later loses the Administrator role, the next sync removes
-  those grants from C1.
+  key. With a key from another built-in role, the sync fails. With a key from
+  a custom role that can read access control, the sync succeeds, but every
+  user syncs as disabled, and role assignments and grants of permissions whose
+  subject is **AllAdmins** don't sync. If C1 already has those grants, the next
+  sync removes them.
 </Warning>
 
 <Note>
